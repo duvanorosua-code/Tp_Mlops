@@ -1,0 +1,12 @@
+# Cliente de MLflow: misma versión que el servidor (dockerfiles/mlflow/Dockerfile)
+mlflow==3.16.1
+boto3~=1.34
+# Dependencias del pipeline de src/ (mismos rangos que pyproject.toml)
+numpy>=1.26,<3
+pandas>=2.1,<3
+scikit-learn>=1.4,<2
+xgboost>=2.0,<4
+kagglehub>=0.3,<1
+# La imagen base trae pyOpenSSL 25.1, incompatible con el cryptography nuevo
+# que arrastra MLflow 3.16 (error "module 'lib' has no attribute 'GEN_EMAIL'")
+pyopenssl>=26.0
