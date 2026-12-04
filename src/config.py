@@ -1,4 +1,5 @@
 """Reproducible configuration for the SDSS17 project."""
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +32,14 @@ MODEL_HYPERPARAMETERS: dict[str, Any] = {
     "random_state": RANDOM_STATE,
 }
 
-MLFLOW_EXPERIMENT_NAME = "sdss17-xgboost-validation"
+# MLflow: por defecto usa el servidor que define la variable de entorno
+# MLFLOW_TRACKING_URI (en Docker: http://mlflow:5000; desde el host:
+# http://localhost:5001). Sin esa variable, cae al modo local con SQLite.
+MLFLOW_EXPERIMENT_NAME = os.getenv("MLFLOW_EXPERIMENT_NAME", "sdss17-xgboost")
 MLFLOW_DATABASE = PROJECT_ROOT / "mlflow.db"
 MLFLOW_ARTIFACTS = PROJECT_ROOT / "mlartifacts"
-MLFLOW_TRACKING_URI = f"sqlite:///{MLFLOW_DATABASE.as_posix()}"
+MLFLOW_LOCAL_URI = f"sqlite:///{MLFLOW_DATABASE.as_posix()}"
+MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", MLFLOW_LOCAL_URI)
 TRANSFORMATIONS = {
     "color_features": {f"{a}_{b}": f"{a} - {b}" for a, b in COLOR_PAIRS},
     "signed_log_redshift": "sign(redshift) * log1p(abs(redshift))",
