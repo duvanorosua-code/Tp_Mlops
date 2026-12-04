@@ -55,3 +55,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Airflow (logs locales de las corridas)
+airflow/logs/*
+!airflow/logs/.gitkeep
