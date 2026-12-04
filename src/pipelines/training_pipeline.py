@@ -23,18 +23,30 @@ from src.models.train import train_model
 LOGGER = logging.getLogger(__name__)
 
 
+def is_local_tracking(uri: str = MLFLOW_TRACKING_URI) -> bool:
+    """True when MLflow uses the local SQLite store instead of a tracking server."""
+    return uri.startswith("sqlite:")
+
+
 def configure_mlflow() -> str:
-    """Configure local SQLite tracking and a project-local artifact directory."""
-    MLFLOW_ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    """Point MLflow to the tracking server (or local SQLite) and set the experiment.
+
+    With a remote server the artifact location is decided by the server
+    (s3://mlflow in MinIO). In local mode artifacts go to ./mlartifacts.
+    """
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     if mlflow.get_experiment_by_name(MLFLOW_EXPERIMENT_NAME) is None:
-        mlflow.create_experiment(
-            MLFLOW_EXPERIMENT_NAME,
-            artifact_location=MLFLOW_ARTIFACTS.as_uri(),
-        )
+        if is_local_tracking():
+            MLFLOW_ARTIFACTS.mkdir(parents=True, exist_ok=True)
+            mlflow.create_experiment(
+                MLFLOW_EXPERIMENT_NAME,
+                artifact_location=MLFLOW_ARTIFACTS.as_uri(),
+            )
+        else:
+            mlflow.create_experiment(MLFLOW_EXPERIMENT_NAME)
     mlflow.set_experiment(MLFLOW_EXPERIMENT_NAME)
-    LOGGER.info("MLflow tracking URI: %s", MLFLOW_TRACKING_URI)
-    LOGGER.info("MLflow artifact directory: %s", MLFLOW_ARTIFACTS)
+    LOGGER.info("MLflow %s | tracking URI: %s | experiment: %s",
+                mlflow.__version__, MLFLOW_TRACKING_URI, MLFLOW_EXPERIMENT_NAME)
     return MLFLOW_TRACKING_URI
 
 
@@ -140,6 +152,6 @@ def run_training_pipeline(sample_size: int = VALIDATION_SAMPLE_SIZE) -> dict[str
 
 
 def get_mlflow_client() -> MlflowClient:
-    """Return a client configured to query the local tracking store."""
+    """Return a client configured for the active tracking store."""
     configure_mlflow()
     return MlflowClient(tracking_uri=MLFLOW_TRACKING_URI)
