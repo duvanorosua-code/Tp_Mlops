@@ -37,7 +37,10 @@ def main() -> None:
         if args.register:
             from src.models.registry import register_and_promote
 
-            register_and_promote(result["model_uri"], result["run_id"], result["f1_macro"])
+            register_and_promote(
+                result["model_uri"], result["run_id"], result["f1_macro"],
+                full_training=args.full_data,
+            )
     except Exception:
         logging.getLogger(__name__).exception("Validation pipeline failed")
         raise

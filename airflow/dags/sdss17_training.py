@@ -7,8 +7,9 @@ Flujo:
     extract_raw_data  -> descarga el CSV de Kaggle y lo guarda en s3://data/raw/
     clean_data        -> aplica la limpieza del notebook y guarda s3://data/processed/
     train_and_log     -> entrena XGBoost, evalúa y registra el run en MLflow
-    register_model    -> registra el modelo en el Model Registry y, si mejora
-                         el F1 macro del actual, le asigna el alias `champion`
+    register_model    -> registra el modelo en el Model Registry. Solo un modelo
+                         entrenado con todos los datos y con F1 macro mayor o
+                         igual al actual pasa a ser `champion`
 
 Entre tareas solo viajan rutas de S3 (XCom), nunca DataFrames.
 """
@@ -97,6 +98,7 @@ def sdss17_training():
             "run_id": result["run_id"],
             "model_uri": result["model_uri"],
             "sample_size": result["sample_size"],
+            "full_training": sample_size is None,
             "accuracy": result["accuracy"],
             "f1_macro": result["f1_macro"],
         }
@@ -110,7 +112,11 @@ def sdss17_training():
 
         name = Variable.get("registered_model_name", default="sdss17_xgboost")
         result = register_and_promote(
-            summary["model_uri"], summary["run_id"], summary["f1_macro"], name=name
+            summary["model_uri"],
+            summary["run_id"],
+            summary["f1_macro"],
+            name=name,
+            full_training=summary["full_training"],
         )
         print(f"Model Registry: {result}")
         return result

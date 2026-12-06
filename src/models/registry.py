@@ -5,6 +5,10 @@ Policy (champion / challenger):
 - If there is no champion yet, or the new version's F1 macro is greater than
   or equal to the champion's, the new version takes the ``champion`` alias.
 - Otherwise it gets the ``challenger`` alias and the champion stays.
+- Models trained on a sample (quick tests) are never promoted: only a model
+  trained on the full dataset can become champion.
+- Registration is idempotent: if the run was already registered (e.g. the
+  Airflow task was retried or re-run), the existing version is reused.
 
 Note: F1 values are only strictly comparable when both runs were evaluated
 on the same holdout (same data and sample size). The training metadata in
@@ -40,21 +44,37 @@ def get_champion_f1(client: MlflowClient, name: str = REGISTERED_MODEL_NAME) -> 
     return client.get_run(champion.run_id).data.metrics.get(METRIC)
 
 
+def find_version_for_run(client: MlflowClient, name: str, run_id: str):
+    """Return the registered version created from ``run_id``, if any."""
+    try:
+        versions = client.search_model_versions(f"name='{name}'")
+    except MlflowException:
+        return None
+    matches = [v for v in versions if v.run_id == run_id]
+    return min(matches, key=lambda v: int(v.version)) if matches else None
+
+
 def register_and_promote(
     model_uri: str,
     run_id: str,
     f1_macro: float,
     name: str = REGISTERED_MODEL_NAME,
+    full_training: bool = True,
 ) -> dict[str, Any]:
     """Register a model version and assign the champion or challenger alias."""
     client = _client()
     champion_f1 = get_champion_f1(client, name)
 
-    version = mlflow.register_model(model_uri, name)
-    client.set_model_version_tag(name, version.version, METRIC, f"{f1_macro:.6f}")
-    client.set_model_version_tag(name, version.version, "run_id", run_id)
+    version = find_version_for_run(client, name, run_id)
+    if version is not None:
+        LOGGER.info("Run %s already registered as %s v%s; reusing it", run_id, name, version.version)
+    else:
+        version = mlflow.register_model(model_uri, name)
+        client.set_model_version_tag(name, version.version, METRIC, f"{f1_macro:.6f}")
+        client.set_model_version_tag(name, version.version, "run_id", run_id)
+        client.set_model_version_tag(name, version.version, "full_training", str(full_training).lower())
 
-    promoted = champion_f1 is None or f1_macro >= champion_f1
+    promoted = full_training and (champion_f1 is None or f1_macro >= champion_f1)
     alias = CHAMPION_ALIAS if promoted else CHALLENGER_ALIAS
     client.set_registered_model_alias(name, alias, version.version)
     LOGGER.info(
@@ -67,6 +87,7 @@ def register_and_promote(
         "alias": alias,
         "f1_macro": f1_macro,
         "previous_champion_f1": champion_f1,
+        "full_training": full_training,
     }
 
 

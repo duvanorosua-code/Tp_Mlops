@@ -60,3 +60,28 @@ def test_champion_loads_and_predicts_like_original(local_mlflow, tiny_trained_mo
 
     loaded = registry.load_champion(name="m")
     np.testing.assert_array_equal(loaded.predict(X), model.predict(X))
+
+
+def test_registering_same_run_twice_reuses_version(local_mlflow, tiny_trained_model):
+    pipeline, registry = local_mlflow
+    model, X = tiny_trained_model
+    uri, run_id = _log_run(pipeline, model, X, 0.9)
+
+    first = registry.register_and_promote(uri, run_id, 0.9, name="m")
+    retry = registry.register_and_promote(uri, run_id, 0.9, name="m")
+
+    assert first["version"] == retry["version"] == 1
+    assert retry["alias"] == "champion"
+
+
+def test_sample_model_never_becomes_champion(local_mlflow, tiny_trained_model):
+    pipeline, registry = local_mlflow
+    model, X = tiny_trained_model
+
+    sample = registry.register_and_promote(
+        *_log_run(pipeline, model, X, 0.99), 0.99, name="m", full_training=False
+    )
+    full = registry.register_and_promote(*_log_run(pipeline, model, X, 0.90), 0.90, name="m")
+
+    assert sample["alias"] == "challenger"
+    assert full["alias"] == "champion"
