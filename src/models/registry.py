@@ -36,10 +36,19 @@ def _client() -> MlflowClient:
 
 
 def get_champion_f1(client: MlflowClient, name: str = REGISTERED_MODEL_NAME) -> float | None:
-    """Return the champion's F1 macro, or None if there is no champion yet."""
+    """Return the champion's F1 macro, or None if there is no valid champion.
+
+    A champion not tagged ``full_training=true`` (e.g. registered before this
+    rule existed, or trained on a sample) is not a valid reference: its F1 was
+    measured on a different holdout, so any full-data model replaces it.
+    """
     try:
         champion = client.get_model_version_by_alias(name, CHAMPION_ALIAS)
     except MlflowException:
+        return None
+    if champion.tags.get("full_training") != "true":
+        LOGGER.info("Champion v%s was not trained on the full dataset; it will be replaced",
+                    champion.version)
         return None
     return client.get_run(champion.run_id).data.metrics.get(METRIC)
 
@@ -52,6 +61,17 @@ def find_version_for_run(client: MlflowClient, name: str, run_id: str):
         return None
     matches = [v for v in versions if v.run_id == run_id]
     return min(matches, key=lambda v: int(v.version)) if matches else None
+
+
+def _drop_stale_challenger(client: MlflowClient, name: str, version: str) -> None:
+    """A version promoted to champion must not keep the challenger alias."""
+    try:
+        challenger = client.get_model_version_by_alias(name, CHALLENGER_ALIAS)
+    except MlflowException:
+        return
+    if str(challenger.version) == str(version):
+        client.delete_registered_model_alias(name, CHALLENGER_ALIAS)
+        LOGGER.info("Removed alias '%s' from %s v%s", CHALLENGER_ALIAS, name, version)
 
 
 def register_and_promote(
@@ -77,6 +97,8 @@ def register_and_promote(
     promoted = full_training and (champion_f1 is None or f1_macro >= champion_f1)
     alias = CHAMPION_ALIAS if promoted else CHALLENGER_ALIAS
     client.set_registered_model_alias(name, alias, version.version)
+    if promoted:
+        _drop_stale_challenger(client, name, version.version)
     LOGGER.info(
         "Registered %s v%s (F1=%.6f; champion F1 before=%s) -> alias '%s'",
         name, version.version, f1_macro, champion_f1, alias,

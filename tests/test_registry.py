@@ -85,3 +85,31 @@ def test_sample_model_never_becomes_champion(local_mlflow, tiny_trained_model):
 
     assert sample["alias"] == "challenger"
     assert full["alias"] == "champion"
+
+
+def test_full_model_replaces_champion_without_full_training_tag(local_mlflow, tiny_trained_model):
+    pipeline, registry = local_mlflow
+    model, X = tiny_trained_model
+    legacy = registry.register_and_promote(*_log_run(pipeline, model, X, 0.99), 0.99, name="m")
+    client = registry._client()
+    client.delete_model_version_tag("m", str(legacy["version"]), "full_training")
+
+    full = registry.register_and_promote(*_log_run(pipeline, model, X, 0.90), 0.90, name="m")
+
+    assert full["alias"] == "champion"
+    assert full["previous_champion_f1"] is None
+
+
+def test_promoted_version_loses_challenger_alias(local_mlflow, tiny_trained_model):
+    pipeline, registry = local_mlflow
+    model, X = tiny_trained_model
+    registry.register_and_promote(*_log_run(pipeline, model, X, 0.95), 0.95, name="m")
+    uri, run_id = _log_run(pipeline, model, X, 0.90)
+    assert registry.register_and_promote(uri, run_id, 0.90, name="m")["alias"] == "challenger"
+
+    client = registry._client()
+    client.set_model_version_tag("m", "1", "full_training", "false")  # old champion no longer valid
+    promoted = registry.register_and_promote(uri, run_id, 0.90, name="m")
+
+    assert promoted["alias"] == "champion"
+    assert client.get_model_version("m", "2").aliases == ["champion"]
