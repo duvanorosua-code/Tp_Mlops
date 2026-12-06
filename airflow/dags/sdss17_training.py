@@ -7,6 +7,8 @@ Flujo:
     extract_raw_data  -> descarga el CSV de Kaggle y lo guarda en s3://data/raw/
     clean_data        -> aplica la limpieza del notebook y guarda s3://data/processed/
     train_and_log     -> entrena XGBoost, evalúa y registra el run en MLflow
+    register_model    -> registra el modelo en el Model Registry y, si mejora
+                         el F1 macro del actual, le asigna el alias `champion`
 
 Entre tareas solo viajan rutas de S3 (XCom), nunca DataFrames.
 """
@@ -26,7 +28,7 @@ default_args = {
 
 @dag(
     dag_id="sdss17_training",
-    description="ETL del dataset SDSS17 a MinIO y entrenamiento de XGBoost con tracking en MLflow",
+    description="ETL a MinIO, entrenamiento de XGBoost, tracking y Model Registry en MLflow",
     doc_md=__doc__,
     schedule=None,
     start_date=datetime(2026, 1, 1),
@@ -34,13 +36,16 @@ default_args = {
     default_args=default_args,
     params={
         "sample_size": Param(
-            5000,
-            type="integer",
+            None,
+            type=["null", "integer"],
             minimum=300,
-            description="Filas de la muestra estratificada usada para entrenar y evaluar",
+            description=(
+                "Vacío = entrenar con todos los datos (modelo final). "
+                "Un número = muestra estratificada para pruebas rápidas."
+            ),
         ),
     },
-    tags=["sdss17", "training", "mlflow"],
+    tags=["sdss17", "training", "mlflow", "model-registry"],
 )
 def sdss17_training():
 
@@ -75,7 +80,8 @@ def sdss17_training():
 
         context = get_current_context()
         bucket = Variable.get("data_bucket", default="data")
-        sample_size = int(context["params"]["sample_size"])
+        raw_size = context["params"].get("sample_size")
+        sample_size = int(raw_size) if raw_size else None
 
         result = run_training_pipeline(
             sample_size=sample_size,
@@ -89,13 +95,27 @@ def sdss17_training():
         )
         summary = {
             "run_id": result["run_id"],
+            "model_uri": result["model_uri"],
+            "sample_size": result["sample_size"],
             "accuracy": result["accuracy"],
             "f1_macro": result["f1_macro"],
         }
         print(f"Resultado: {summary}")
         return summary
 
-    train_and_log(clean_data(extract_raw_data()))
+    @task
+    def register_model(summary: dict) -> dict:
+        """Registra una nueva versión y decide si pasa a ser `champion`."""
+        from src.models.registry import register_and_promote
+
+        name = Variable.get("registered_model_name", default="sdss17_xgboost")
+        result = register_and_promote(
+            summary["model_uri"], summary["run_id"], summary["f1_macro"], name=name
+        )
+        print(f"Model Registry: {result}")
+        return result
+
+    register_model(train_and_log(clean_data(extract_raw_data())))
 
 
 sdss17_training()
