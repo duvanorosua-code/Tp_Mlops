@@ -49,3 +49,10 @@ def test_sample_and_split_are_stratified(sample_raw_data):
     assert (split.sample_size, len(split.X_train), len(split.X_test)) == (60, 48, 12)
     assert set(split.y_train.unique()) == {0, 1, 2}
     assert set(split.y_test.unique()) == {0, 1, 2}
+
+
+def test_sample_size_none_uses_full_dataset(sample_raw_data):
+    cleaned = clean_data(sample_raw_data)
+    split = prepare_sample(cleaned, sample_size=None, random_state=42)
+    assert split.sample_size == len(cleaned)
+    assert len(split.X_train) + len(split.X_test) == len(cleaned)
