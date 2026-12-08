@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import mlflow
+import pandas as pd
 from mlflow.tracking import MlflowClient
 
 from src.config import (
-    CLASS_MAPPING, FEATURES, MLFLOW_ARTIFACTS, MLFLOW_EXPERIMENT_NAME,
-    MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS, PROJECT_ROOT, RANDOM_STATE,
+    CLASS_MAPPING, FEATURES, LOCAL_ARTIFACTS_DIR, MLFLOW_ARTIFACTS, MLFLOW_EXPERIMENT_NAME,
+    MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS, RANDOM_STATE,
     TEST_SIZE, TRANSFORMATIONS, VALIDATION_SAMPLE_SIZE,
 )
 from src.data.data_loader import load_data
@@ -83,8 +84,16 @@ def _log_active_run(
     mlflow.log_artifact(str(results_path), artifact_path="evaluation")
 
 
-def run_training_pipeline(sample_size: int = VALIDATION_SAMPLE_SIZE) -> dict[str, Any]:
-    """Run one reduced validation; every invocation creates a fresh MLflow run."""
+def run_training_pipeline(
+    sample_size: int = VALIDATION_SAMPLE_SIZE,
+    cleaned_data: pd.DataFrame | None = None,
+    tags: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Train, evaluate and log one run; every invocation creates a fresh MLflow run.
+
+    If ``cleaned_data`` is given (e.g. read from the data lake by the Airflow
+    DAG), loading and cleaning are skipped. ``tags`` are added to the run.
+    """
     configure_mlflow()
     run_name = (
         f"sdss17-xgb-validation-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-"
@@ -94,9 +103,9 @@ def run_training_pipeline(sample_size: int = VALIDATION_SAMPLE_SIZE) -> dict[str
 
     with mlflow.start_run(run_name=run_name) as active_run:
         run_id = active_run.info.run_id
-        raw_data = load_data()
-        cleaned = clean_data(raw_data)
-        split = prepare_sample(cleaned, sample_size=sample_size)
+        if cleaned_data is None:
+            cleaned_data = clean_data(load_data())
+        split = prepare_sample(cleaned_data, sample_size=sample_size)
 
         LOGGER.info("Training XGBoost on %d rows with original selected parameters", len(split.X_train))
         model = train_model(split.X_train, split.y_train)
@@ -123,8 +132,8 @@ def run_training_pipeline(sample_size: int = VALIDATION_SAMPLE_SIZE) -> dict[str
             ),
         }
         bundle = build_artifact_bundle(model, metadata)
-        models_dir = PROJECT_ROOT / "models"
-        outputs_dir = PROJECT_ROOT / "outputs"
+        models_dir = LOCAL_ARTIFACTS_DIR / "models"
+        outputs_dir = LOCAL_ARTIFACTS_DIR / "outputs"
         model_path = models_dir / f"xgboost_{run_id}.joblib"
         metadata_path = models_dir / f"xgboost_{run_id}_metadata.json"
         results_path = outputs_dir / f"validation_{run_id}.json"
@@ -136,6 +145,8 @@ def run_training_pipeline(sample_size: int = VALIDATION_SAMPLE_SIZE) -> dict[str
             encoding="utf-8",
         )
         _log_active_run(results, metadata, model_path, metadata_path, results_path)
+        if tags:
+            mlflow.set_tags(tags)
         LOGGER.info("Saved model and evaluation artifacts for run %s", run_id)
 
     final = {

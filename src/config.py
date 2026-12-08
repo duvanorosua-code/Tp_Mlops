@@ -40,6 +40,11 @@ MLFLOW_DATABASE = PROJECT_ROOT / "mlflow.db"
 MLFLOW_ARTIFACTS = PROJECT_ROOT / "mlartifacts"
 MLFLOW_LOCAL_URI = f"sqlite:///{MLFLOW_DATABASE.as_posix()}"
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", MLFLOW_LOCAL_URI)
+
+# Carpeta donde el pipeline deja copias locales (models/ y outputs/).
+# En los contenedores de Airflow /opt/project no tiene permisos de escritura,
+# así que docker-compose la apunta a /tmp/sdss17.
+LOCAL_ARTIFACTS_DIR = Path(os.getenv("SDSS17_LOCAL_ARTIFACTS_DIR", PROJECT_ROOT))
 TRANSFORMATIONS = {
     "color_features": {f"{a}_{b}": f"{a} - {b}" for a, b in COLOR_PAIRS},
     "signed_log_redshift": "sign(redshift) * log1p(abs(redshift))",

@@ -54,6 +54,7 @@ x-airflow-common: &airflow-common
     # Proyecto SDSS17: tracking remoto y código de src/ importable desde los DAGs
     MLFLOW_TRACKING_URI: http://mlflow:5000
     PYTHONPATH: /opt/project
+    SDSS17_LOCAL_ARTIFACTS_DIR: /tmp/sdss17
   volumes:
     - ./src:/opt/project/src
     - ${AIRFLOW_PROJ_DIR:-./airflow}/dags:/opt/airflow/dags
