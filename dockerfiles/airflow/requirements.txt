@@ -1,5 +1,9 @@
 # Cliente de MLflow: misma versión que el servidor (dockerfiles/mlflow/Dockerfile)
 mlflow==3.16.1
+# Version constrained for Airflow 3.0.2 / Python 3.12.
+apache-airflow-providers-fab==2.2.1
+# Airflow's configured SQLAlchemy URLs use the psycopg2 dialect.
+psycopg2-binary==2.9.10
 boto3~=1.34
 # Dependencias del pipeline de src/ (mismos rangos que pyproject.toml)
 numpy>=1.26,<3

@@ -1,4 +1,4 @@
-psycopg[binary]
+psycopg[binary]==3.2.9
 boto3
 cryptography
 pymysql
