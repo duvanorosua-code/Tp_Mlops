@@ -41,6 +41,11 @@ MLFLOW_ARTIFACTS = PROJECT_ROOT / "mlartifacts"
 MLFLOW_LOCAL_URI = f"sqlite:///{MLFLOW_DATABASE.as_posix()}"
 MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", MLFLOW_LOCAL_URI)
 
+# Model Registry: nombre del modelo registrado y alias del modelo en producción.
+REGISTERED_MODEL_NAME = os.getenv("REGISTERED_MODEL_NAME", "sdss17_xgboost")
+CHAMPION_ALIAS = "champion"
+CHALLENGER_ALIAS = "challenger"
+
 # Carpeta donde el pipeline deja copias locales (models/ y outputs/).
 # En los contenedores de Airflow /opt/project no tiene permisos de escritura,
 # así que docker-compose la apunta a /tmp/sdss17.

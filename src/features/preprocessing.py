@@ -64,18 +64,24 @@ def encode_classes(labels: pd.Series) -> tuple[pd.Series, dict[str, int]]:
 
 def prepare_sample(
     data: pd.DataFrame,
-    sample_size: int = VALIDATION_SAMPLE_SIZE,
+    sample_size: int | None = VALIDATION_SAMPLE_SIZE,
     test_size: float = TEST_SIZE,
     random_state: int = RANDOM_STATE,
 ) -> DataSplit:
-    """Take a reproducible stratified sample, then a stratified train/test split."""
+    """Take a reproducible stratified sample, then a stratified train/test split.
+
+    ``sample_size=None`` uses the full dataset (final model training).
+    """
     if "class" not in data.columns:
         raise ValueError("Target column 'class' is missing.")
-    if sample_size <= 0 or sample_size > len(data):
-        raise ValueError(f"sample_size must be between 1 and {len(data)}; got {sample_size}")
-    sample, _ = train_test_split(
-        data, train_size=sample_size, stratify=data["class"], random_state=random_state
-    )
+    if sample_size is None or sample_size == len(data):
+        sample = data
+    else:
+        if sample_size <= 0 or sample_size > len(data):
+            raise ValueError(f"sample_size must be between 1 and {len(data)}; got {sample_size}")
+        sample, _ = train_test_split(
+            data, train_size=sample_size, stratify=data["class"], random_state=random_state
+        )
     y, mapping = encode_classes(sample["class"])
     X = sample.loc[:, RAW_FEATURES].copy()
     X_train, X_test, y_train, y_test = train_test_split(
