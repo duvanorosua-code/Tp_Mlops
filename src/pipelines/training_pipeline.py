@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import mlflow
+import mlflow.sklearn
 import pandas as pd
+from mlflow.models import infer_signature
 from mlflow.tracking import MlflowClient
 
 from src.config import (
     CLASS_MAPPING, FEATURES, LOCAL_ARTIFACTS_DIR, MLFLOW_ARTIFACTS, MLFLOW_EXPERIMENT_NAME,
-    MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS, RANDOM_STATE,
+    MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS, PROJECT_ROOT, RANDOM_STATE,
     TEST_SIZE, TRANSFORMATIONS, VALIDATION_SAMPLE_SIZE,
 )
 from src.data.data_loader import load_data
@@ -72,7 +74,7 @@ def _log_active_run(
         "model": "XGBClassifier",
         "dataset": metadata["dataset_id"],
         "execution_type": metadata["execution_type"],
-        "validation_only": "true",
+        "validation_only": str(metadata["execution_type"] != "full_training").lower(),
     })
     mlflow.log_metrics({"accuracy": results["accuracy"], "f1_macro": results["f1_macro"]})
     mlflow.log_dict({
@@ -84,8 +86,36 @@ def _log_active_run(
     mlflow.log_artifact(str(results_path), artifact_path="evaluation")
 
 
+SKOPS_TRUSTED_TYPES = [
+    "src.features.preprocessing.AstronomyFeatureTransformer",
+    "xgboost.core.Booster",
+    "xgboost.sklearn.XGBClassifier",
+]
+
+
+def log_mlflow_model(model, X_example: pd.DataFrame):
+    """Log the sklearn pipeline as an MLflow model (needed for the Model Registry).
+
+    The signature documents the six raw input columns. ``code_paths`` packs
+    src/ inside the model so AstronomyFeatureTransformer can be unpickled by
+    any service (FastAPI, Airflow) that loads the model from MLflow.
+    MLflow 3 serializes sklearn models with skops, which only loads types
+    declared as trusted: our transformer and the XGBoost classes.
+    """
+    example = X_example.head(5)
+    signature = infer_signature(example, model.predict(example))
+    return mlflow.sklearn.log_model(
+        sk_model=model,
+        name="model",
+        signature=signature,
+        input_example=example,
+        code_paths=[str(PROJECT_ROOT / "src")],
+        skops_trusted_types=SKOPS_TRUSTED_TYPES,
+    )
+
+
 def run_training_pipeline(
-    sample_size: int = VALIDATION_SAMPLE_SIZE,
+    sample_size: int | None = VALIDATION_SAMPLE_SIZE,
     cleaned_data: pd.DataFrame | None = None,
     tags: dict[str, str] | None = None,
 ) -> dict[str, Any]:
@@ -93,6 +123,7 @@ def run_training_pipeline(
 
     If ``cleaned_data`` is given (e.g. read from the data lake by the Airflow
     DAG), loading and cleaning are skipped. ``tags`` are added to the run.
+    ``sample_size=None`` trains on the full cleaned dataset (final model).
     """
     configure_mlflow()
     run_name = (
@@ -114,7 +145,9 @@ def run_training_pipeline(
         metadata = {
             "run_id": run_id,
             "run_name": run_name,
-            "execution_type": "technical_validation_sample",
+            "execution_type": (
+                "full_training" if sample_size is None else "technical_validation_sample"
+            ),
             "dataset_id": "fedesoriano/stellar-classification-dataset-sdss17",
             "sample_size": split.sample_size,
             "train_size": len(split.X_train),
@@ -127,8 +160,7 @@ def run_training_pipeline(
             "hyperparameters": dict(MODEL_HYPERPARAMETERS),
             "transformations": TRANSFORMATIONS,
             "metrics_note": (
-                "Reduced technical validation; metrics are not directly comparable "
-                "with the original notebook evaluation."
+                "Holdout evaluation on a stratified 20% split of the data used in this run."
             ),
         }
         bundle = build_artifact_bundle(model, metadata)
@@ -147,6 +179,7 @@ def run_training_pipeline(
         _log_active_run(results, metadata, model_path, metadata_path, results_path)
         if tags:
             mlflow.set_tags(tags)
+        model_info = log_mlflow_model(model, split.X_test)
         LOGGER.info("Saved model and evaluation artifacts for run %s", run_id)
 
     final = {
@@ -156,6 +189,8 @@ def run_training_pipeline(
         "model_path": str(model_path),
         "metadata_path": str(metadata_path),
         "results_path": str(results_path),
+        "model_uri": model_info.model_uri,
+        "sample_size": split.sample_size,
         "tracking_uri": MLFLOW_TRACKING_URI,
     }
     LOGGER.info("Pipeline completed successfully; MLflow run_id=%s", run_id)
