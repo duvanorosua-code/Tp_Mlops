@@ -1,0 +1,97 @@
+# Infraestructura local con Docker Compose
+
+> Estado al 9 de diciembre de 2026. Se validó el arranque de los servicios, sus healthchecks y la transferencia de un artefacto MLflow a MinIO. La ejecución del DAG SDSS17 y el flujo completo de entrenamiento y registro siguen pendientes.
+
+## Arquitectura implementada
+
+| Servicio | Función y estado |
+|---|---|
+| PostgreSQL | Backend de metadatos de Airflow y MLflow; saludable. |
+| Redis/Valkey | Broker Celery para Airflow; saludable y accesible desde el Worker. |
+| MinIO | Almacenamiento S3 local; saludable, con los buckets mlflow y data. |
+| MLflow 3.16.1 | Tracking con backend PostgreSQL y artefactos en mlflow; saludable. |
+| Airflow 3.0.2 API Server | Interfaz/API local en 8080; saludable. |
+| Airflow Scheduler | Planificación; saludable. |
+| Airflow DAG Processor | Procesamiento de DAGs; saludable. |
+| Airflow Triggerer | Tareas diferibles; saludable. |
+| Airflow Celery Worker | Conectado a Redis, ready y saludable. |
+| FastAPI | En el perfil all; placeholder sin predicción. |
+
+Las imágenes Docker necesarias se construyeron correctamente antes de estas pruebas.
+
+## Perfiles Docker Compose
+
+| Perfil | Servicios incluidos | Uso |
+|---|---|---|
+| airflow | PostgreSQL, Redis/Valkey, MinIO, create_s3_buckets, MLflow, airflow-init y API Server, Scheduler, DAG Processor, Triggerer y Worker | Orquestación; el DAG usa el hostname mlflow. |
+| mlflow | PostgreSQL, MinIO, create_s3_buckets y MLflow | Tracking y artefactos sin Airflow ni Redis. |
+| debug | Dependencias, airflow-init y airflow-cli | Comandos CLI sin iniciar los procesos permanentes de Airflow. |
+| all | Servicios de airflow y FastAPI | Composición completa; FastAPI sigue como placeholder. |
+
+Puertos locales de ejemplo: Airflow 8080, MLflow 5001 (interno 5000), MinIO API 9000, MinIO Console 9001 y PostgreSQL 5432. El puerto host de MLflow se configura mediante MLFLOW_PORT.
+
+## Variables locales y arranque
+
+Copia la plantilla desde la raíz y sustituye cada valor CHANGE_ME o REPLACE_WITH por un valor propio antes de iniciar:
+
+```powershell
+Copy-Item .env.example .env -NoClobber
+notepad .env
+docker compose --profile airflow config --quiet
+docker compose --profile airflow up -d
+docker compose --profile airflow ps
+```
+
+.env está excluido por Git y no debe compartirse. Genera una clave Fernet válida y claves aleatorias distintas para la API/JWT y la sesión de Airflow. Usa contraseñas únicas para PostgreSQL, el usuario inicial de Airflow y MinIO. La contraseña de PostgreSQL debe ser válida en una URL o estar codificada para URL.
+
+Con el perfil airflow, Airflow está en http://localhost:8080 y MLflow en http://localhost:5001. El usuario inicial de Airflow se configura en .env. Consulta docker-compose.yaml para los detalles de servicios y dependencias de cada perfil.
+
+## Dependencias e inicialización
+
+PostgreSQL persiste en db_data. En un volumen nuevo, dockerfiles/postgres/mlflow.sql crea mlflow_db para MLflow; PG_DATABASE es la base de Airflow. PostgreSQL no vuelve a ejecutar scripts de inicialización cuando el volumen ya contiene datos. airflow-init migra el esquema de metadatos y crea el usuario inicial. No borres volúmenes para forzar una inicialización.
+
+Redis/Valkey es el broker de Celery. El Worker se conecta al servicio redis por la red Docker; Scheduler, DAG Processor y Triggerer son procesos separados.
+
+MinIO expone http://s3:9000. create_s3_buckets espera a MinIO healthy, configura el alias mc y crea mlflow y data mediante mc mb --ignore-existing. La operación es idempotente; fallos de conexión, autenticación o creación hacen fallar el inicializador.
+
+MLflow espera PostgreSQL, MinIO y la inicialización exitosa de buckets. Usa PostgreSQL con postgresql+psycopg y almacena artefactos en s3://mlflow/. Airflow espera PostgreSQL, Redis/Valkey, MinIO, buckets, MLflow healthy y airflow-init completado. El Worker también espera al API Server healthy. FastAPI espera a MLflow y no depende de Airflow.
+
+## Healthchecks
+
+- PostgreSQL: pg_isready.
+- Redis/Valkey: valkey-cli ping.
+- MinIO: mc ready local.
+- MLflow: petición HTTP; no comprueba por sí sola escrituras S3.
+- Airflow API Server: /api/v2/version.
+- Scheduler: /health en el puerto 8974.
+- DAG Processor y Triggerer: airflow jobs check.
+- Celery Worker: celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d celery@$HOSTNAME. Requiere control remoto habilitado. El primer check puede ejecutarse antes de que el Worker se registre; los siguientes confirmaron pong.
+
+## Estado de integración
+
+| Estado | Componentes y evidencia |
+|---|---|
+| Implementado | Compose, perfiles, servicios, dependencias, persistencia, buckets, tracking PostgreSQL/S3 y healthchecks. FastAPI es placeholder. |
+| Validado | Configuración Compose, imágenes construidas, inicio y salud de servicios, migraciones y usuario inicial de Airflow, HTTP 200, artefacto MLflow recuperado desde MinIO mediante boto3 y ping Celery pong. |
+| Pendiente | No se ha ejecutado el DAG original de Mariana. No están validados el entrenamiento vía Airflow, registro del modelo, Model Registry, alias champion/challenger ni el flujo Airflow → Worker → MLflow → MinIO. |
+
+### Evidencias realizadas el 9 de diciembre de 2026
+
+1. docker compose --profile airflow config --quiet terminó correctamente.
+2. PostgreSQL inició y quedaron disponibles las bases necesarias para Airflow y MLflow.
+3. Redis/Valkey inició y quedó saludable, disponible para Celery.
+4. MinIO quedó saludable; el inicializador creó los buckets mlflow y data.
+5. MLflow 3.16.1 alcanzó estado healthy.
+6. La prueba MLflow → MinIO creó experimento y run, registró y recuperó parámetros y métricas, almacenó un artefacto y recuperó su contenido del bucket mlflow mediante boto3.
+7. airflow-init terminó con código 0 tras migrar los metadatos y crear el usuario inicial.
+8. Airflow API Server respondió HTTP 200.
+9. Scheduler, DAG Processor y Triggerer alcanzaron estado healthy.
+10. Celery Worker se conectó a Redis, quedó ready y respondió pong.
+11. El healthcheck se corrigió para usar exclusivamente el módulo del proveedor compatible con Airflow 3.0.2; start_period se conservó.
+12. Las imágenes Docker de los servicios se construyeron correctamente antes de estas comprobaciones.
+
+Las pruebas de servicio y almacenamiento no equivalen a ejecutar el DAG. La siguiente validación funcional debe usar el DAG original; no se han medido aún entrenamiento ni promoción de modelos.
+
+## Persistencia y alcance
+
+db_data y minio_data persisten entre reinicios. Esta configuración es para desarrollo académico local y no incluye TLS ni gestión de secretos de producción.

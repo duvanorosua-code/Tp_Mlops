@@ -2,7 +2,7 @@
 
 Proyecto académico para la asignatura Operaciones de Aprendizaje de Máquina I (MLOps), de la Carrera de Especialización en Inteligencia Artificial. El trabajo parte de un clasificador multiclase de objetos astronómicos SDSS DR17, cuyo modelo seleccionado es XGBoost, y avanza hacia un flujo organizado y reproducible.
 
-> **Estado actual:** el proyecto cuenta con un entorno local con Python 3.12 y uv, un pipeline modular, una corrida reducida registrada en MLflow y pruebas iniciales de preprocesamiento. El repositorio Git está publicado en GitHub en la rama `main`.
+> **Estado actual:** el proyecto cuenta con un pipeline local modular y una corrida reducida en MLflow. La infraestructura Docker Compose se levantó y validó a nivel de servicios; MLflow registró y recuperó un artefacto desde MinIO. El DAG original de Mariana y el flujo de Model Registry siguen pendientes de ejecución. FastAPI continúa como placeholder.
 
 ## Índice
 
@@ -167,7 +167,7 @@ flowchart LR
 <a id="arquitectura-objetivo"></a>
 ## 10. Arquitectura objetivo (propuesta)
 
-El diagrama muestra una **arquitectura futura** que todavía no está implementada ni validada. Resume una alternativa para orquestar y desplegar el flujo en etapas posteriores.
+El diagrama representa la arquitectura objetivo. PostgreSQL, Redis/Valkey, MinIO, MLflow y los componentes de Airflow están configurados y alcanzaron estado saludable. La transferencia de artefactos MLflow → MinIO se validó; el DAG original, el entrenamiento orquestado y el Model Registry siguen pendientes. FastAPI conserva un placeholder sin predicción.
 
 [Ver diagrama SVG de arquitectura propuesta](docs/diagrams/architecture-proposed.svg) · [Fuente Mermaid](docs/diagrams/architecture-proposed.mmd)
 
@@ -198,7 +198,9 @@ La estructura actual incluye los siguientes componentes:
 ```text
 Tp_Mlops/
 ├── data/                         # Placeholder; el CSV se usa desde caché KaggleHub
-├── docs/diagrams/                # Fuentes Mermaid y diagramas SVG
+├── docs/
+│   ├── diagrams/                 # Fuentes Mermaid y diagramas SVG
+│   └── infrastructure.md         # Perfiles y operación de Docker Compose
 ├── mlartifacts/                  # Artefactos del run MLflow local
 ├── mlflow.db                     # Tracking SQLite local (ignorado por Git)
 ├── models/
@@ -238,11 +240,12 @@ Tp_Mlops/
 | XGBoost | Clasificador seleccionado |
 | KaggleHub | Acceso al dataset con caché |
 | joblib | Serialización del bundle modular |
-| MLflow 2.22.5 + SQLite | Tracking local de experimentos |
+| MLflow 3.16.1 + SQLite | Tracking local de experimentos |
+| MLflow 3.16.1 + PostgreSQL y MinIO | Backend y almacén de artefactos de la configuración Docker Compose |
 | pytest | Pruebas iniciales |
 | Jupyter / ipykernel | Notebook original y kernel local |
 
-LightGBM y otras bibliotecas están declaradas porque el notebook original las importa o compara; el pipeline modular entrena solo XGBoost. MLflow usa SQLite local y guarda los artefactos en el sistema de archivos. Esta configuración no es distribuida.
+LightGBM y otras bibliotecas están declaradas porque el notebook original las importa o compara; el pipeline modular entrena solo XGBoost. La ejecución local usa SQLite y el sistema de archivos. Compose usa PostgreSQL y MinIO; los servicios iniciaron correctamente y se validó el registro y la lectura de artefactos MLflow en MinIO. El flujo completo desde el DAG sigue pendiente.
 
 <a id="requisitos"></a>
 ## 13. Requisitos previos
@@ -250,6 +253,7 @@ LightGBM y otras bibliotecas están declaradas porque el notebook original las i
 - Windows 10/11 de 64 bits.
 - Python 3.12.
 - uv instalado y accesible desde PowerShell.
+- Docker Desktop iniciado, con Docker Compose v2 disponible.
 - Conexión a internet y, si KaggleHub lo requiere y el dataset no está en caché, credenciales de Kaggle configuradas localmente.
 - Espacio local para el entorno virtual, la base SQLite y los artefactos.
 
@@ -344,6 +348,27 @@ uv run mlflow ui --backend-store-uri "sqlite:///mlflow.db" --host 127.0.0.1 --po
 
 Luego abre http://127.0.0.1:5000 en el navegador. La terminal debe permanecer abierta mientras se utiliza la interfaz. El run descrito se consultó en el almacén existente; esta revisión no creó una corrida nueva.
 
+### Infraestructura Docker Compose
+
+Copia .env.example a .env, sustituye todos los valores CHANGE_ME y REPLACE_WITH por valores propios y mantén .env fuera de Git. Desde la raíz, valida y levanta el perfil airflow:
+
+```powershell
+Copy-Item .env.example .env -NoClobber
+docker compose --profile airflow config --quiet
+docker compose --profile airflow up -d
+docker compose --profile airflow ps
+```
+
+Los perfiles disponibles son airflow, mlflow, debug y all; el detalle de servicios y dependencias está en [Infraestructura local](docs/infrastructure.md). Airflow se abre en http://localhost:8080 y MLflow Compose en http://localhost:5001 (configurable mediante MLFLOW_PORT). El usuario inicial de Airflow se define localmente en .env.
+
+| Estado | Resumen |
+|---|---|
+| Implementado | Servicios Compose, perfiles, dependencias y healthchecks; FastAPI sigue como placeholder. |
+| Validado | Arranque y salud de la infraestructura; prueba de almacenamiento y lectura de artefactos MLflow → MinIO. |
+| Pendiente | No se ha ejecutado el DAG original de Mariana ni validado entrenamiento, registro del modelo o política champion/challenger. |
+
+La configuración Compose, el API Server, las migraciones de Airflow y el ping pong del Worker se verificaron. Las evidencias completas están en [Infraestructura local](docs/infrastructure.md).
+
 <a id="experimentos-y-artefactos"></a>
 ## 19. Organización de experimentos y artefactos
 
@@ -364,9 +389,9 @@ Los artefactos históricos `models/xgboost_validation.joblib` y `outputs/validat
 - La carga depende de KaggleHub y de la disponibilidad del dataset en caché o en red.
 - Las pruebas actuales se concentran en preprocessing; falta cobertura automatizada separada de serialización y predicción.
 - Hay dos formatos de artefacto; predict_records admite el bundle modular.
-- SQLite y mlartifacts son locales a esta máquina; no constituyen tracking distribuido.
+- La ejecución local de MLflow usa SQLite y mlartifacts; Compose usa PostgreSQL y MinIO. Se validaron el arranque saludable de servicios y la integración de artefactos MLflow → MinIO, pero todavía no el flujo completo desde Airflow ni el registro del modelo.
 - `models/**` y `outputs/**` están ignorados por Git, salvo sus archivos `.gitkeep`. También se excluyen `mlflow.db`, `mlartifacts/` y `mlruns/`.
-- El repositorio local está publicado en GitHub en la rama `main`. Los artefactos generados y los datos descargados se mantienen fuera del repositorio.
+- Los artefactos generados y los datos descargados se mantienen fuera del repositorio.
 - El repositorio no declara una licencia de software.
 - El dataset requiere respetar las condiciones de distribución de su fuente.
 
@@ -380,12 +405,14 @@ Los artefactos históricos `models/xgboost_validation.joblib` y `outputs/validat
 | Código modular | Implementado en src/ |
 | Pipeline XGBoost reducido | Ejecutado; una corrida existente |
 | Artefacto modular y tracking | Guardados y consultables localmente |
-| Pruebas de preprocesamiento | 5 aprobadas en la última ejecución auditada |
+| Pruebas de preprocesamiento | 5 aprobadas en la última ejecución auditada; no ejecutadas en esta corrección |
 | Pruebas de serialización/inferencia | No implementadas como pruebas independientes |
-| Repositorio Git | Inicializado y publicado en GitHub, rama `main` |
-| Airflow, Docker Compose, PostgreSQL, MinIO, FastAPI | No implementados |
+| Airflow y DAG SDSS17 | Servicios saludables; el DAG original de Mariana todavía no se ejecutó |
+| MLflow 3.16.1, PostgreSQL y MinIO | Servicios saludables; experimento, métricas y artefacto validados mediante MLflow → MinIO; Model Registry desde el DAG pendiente |
+| FastAPI | Placeholder; no implementa carga del champion ni predicción |
+| Perfiles Docker Compose | Validación estática y arranque del perfil airflow; detalles en [Infraestructura local](docs/infrastructure.md) |
 
-El repositorio está publicado en GitHub. El primer avance incluye código, documentación, diagramas, notebook, `pyproject.toml` y `uv.lock`. Los modelos, resultados, el entorno virtual, las cachés y el almacén local de MLflow permanecen excluidos mediante `.gitignore`.
+El repositorio incluye código, documentación, diagramas, notebook, `pyproject.toml` y `uv.lock`. Los modelos, resultados, el entorno virtual, las cachés y el almacén local de MLflow permanecen excluidos mediante `.gitignore`.
 
 <a id="roadmap"></a>
 ## 22. Roadmap
@@ -394,12 +421,12 @@ El repositorio está publicado en GitHub. El primer avance incluye código, docu
 |---|---|---|
 | **1 — Implementación local** | Entorno, organización, modularización, pipeline, evaluación/serialización, MLflow local y pruebas iniciales | Implementada localmente; pruebas de preprocesamiento, cobertura de inferencia pendiente |
 | **2 — Consolidación del primer avance** | Documentación, organización Git y política de artefactos; pruebas de serialización e inferencia | Publicado en GitHub; las pruebas específicas de serialización e inferencia siguen pendientes |
-| **3 — Orquestación** | Airflow, DAG y ejecución del pipeline desde el orquestador | Pendiente |
-| **4 — Infraestructura** | Docker, Docker Compose, PostgreSQL, MinIO e integración de MLflow | Pendiente |
-| **5 — Servicio de inferencia** | FastAPI, contrato request/response, endpoint y carga del bundle | Pendiente |
+| **3 — Orquestación** | Airflow, DAG y ejecución del pipeline desde el orquestador | Servicios Airflow saludables; ejecución del DAG pendiente |
+| **4 — Infraestructura** | Docker Compose, PostgreSQL, MinIO e integración de MLflow | Servicios y healthchecks validados; artefactos MLflow → MinIO validados; flujo completo pendiente |
+| **5 — Servicio de inferencia** | FastAPI, contrato request/response, endpoint y carga del bundle | Placeholder presente; predicción pendiente |
 | **6 — Integración final** | Integración de servicios, validación completa y documentación del despliegue | Pendiente |
 
-Las etapas 3 a 6 son propuestas de trabajo futuro, no capacidades disponibles en la implementación actual.
+La infraestructura pasó validaciones estáticas y de arranque, y se probó la transferencia de artefactos entre MLflow y MinIO. Esto no valida el DAG original ni el flujo de entrenamiento y registro del modelo, que siguen pendientes.
 
 <a id="referencias"></a>
 ## 23. Referencias

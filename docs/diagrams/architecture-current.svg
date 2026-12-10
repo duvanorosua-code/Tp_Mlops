@@ -78,5 +78,5 @@
 <text class="t" x="595" y="590"><tspan x="595">Almacén local</tspan></text>
 <text class="d" x="595" y="617">mlartifacts/</text>
 <path class="track" d="M595 478 V550"/>
-<text class="tag" x="42" y="684">La arquitectura actual es local; Airflow, Docker Compose, PostgreSQL, MinIO y FastAPI no están implementados.</text>
+<text class="tag" x="42" y="684">Este diagrama muestra el flujo local; la infraestructura Compose se documenta por separado y requiere validación end-to-end.</text>
 </svg>

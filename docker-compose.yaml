@@ -31,15 +31,15 @@ x-airflow-common: &airflow-common
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: CeleryExecutor # LocalExecutor
     AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${PG_USER:-airflow}:${PG_PASSWORD:-airflow}@postgres/${PG_DATABASE:-airflow}
-    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://${PG_USER:-airflow}:${PG_PASSWORD:-airflow}@postgres/${PG_DATABASE:-airflow}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${PG_USER:?PG_USER_required_in_.env}:${PG_PASSWORD:?PG_PASSWORD_required_in_.env}@postgres/${PG_DATABASE:-airflow}
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://${PG_USER:?PG_USER_required_in_.env}:${PG_PASSWORD:?PG_PASSWORD_required_in_.env}@postgres/${PG_DATABASE:-airflow}
     AIRFLOW__CELERY__BROKER_URL: redis://:@redis:6379/0
     AIRFLOW__CELERY__WORKER_CONCURRENCY: '2'
-    AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${PG_USER:-airflow}:${PG_PASSWORD:-airflow}@postgres/${PG_DATABASE:-airflow}
-    AIRFLOW__CORE__FERNET_KEY: '${AIRFLOW_FERNET_KEY:-46BKJvoBr0Ph6r0YS25A_7chFOW_SpyJF3tiWFDBA58=}'
-    AIRFLOW__CORE__SECRET_KEY: '${AIRFLOW_SECRET_KEY:-qt2Edq6LIRdv5k0DDznVOA==}'
-    AIRFLOW__API__SECRET_KEY: '${AIRFLOW_SECRET_KEY:-qt2Edq6LIRdv5k0DDznVOA==}'
-    AIRFLOW__API_AUTH__JWT_SECRET: '${AIRFLOW_API_JWT_SECRET:-qt2Edq6LIRdv5k0DDznVOA==}'
+    AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${PG_USER:?PG_USER_required_in_.env}:${PG_PASSWORD:?PG_PASSWORD_required_in_.env}@postgres/${PG_DATABASE:-airflow}
+    AIRFLOW__CORE__FERNET_KEY: '${AIRFLOW_FERNET_KEY:?AIRFLOW_FERNET_KEY_required_in_.env}'
+    AIRFLOW__CORE__SECRET_KEY: '${AIRFLOW_SECRET_KEY:?AIRFLOW_SECRET_KEY_required_in_.env}'
+    AIRFLOW__API__SECRET_KEY: '${AIRFLOW_SECRET_KEY:?AIRFLOW_SECRET_KEY_required_in_.env}'
+    AIRFLOW__API_AUTH__JWT_SECRET: '${AIRFLOW_API_JWT_SECRET:?AIRFLOW_API_JWT_SECRET_required_in_.env}'
     AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
     AIRFLOW__CORE__LOAD_EXAMPLES: 'false' # Change to 'false' to remove the tutorials and examples
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: 'http://airflow-apiserver:8080/execution/'
@@ -47,8 +47,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__WEBSERVER__EXPOSE_CONFIG: 'True'
     AIRFLOW__SECRETS__BACKEND: airflow.secrets.local_filesystem.LocalFilesystemBackend
     AIRFLOW__SECRETS__BACKEND_KWARGS: '{"variables_file_path": "/opt/secrets/variables.yaml", "connections_file_path": "/opt/secrets/connections.yaml"}'
-    AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-minio}
-    AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_ACCESS_KEY:-minio123}
+    AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY_required_in_.env}
+    AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_ACCESS_KEY:?MINIO_SECRET_ACCESS_KEY_required_in_.env}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
     AWS_ENDPOINT_URL_S3: http://s3:9000
     MLFLOW_S3_ENDPOINT_URL: http://s3:9000
     # Proyecto SDSS17: tracking remoto y código de src/ importable desde los DAGs
@@ -71,6 +72,12 @@ x-airflow-common: &airflow-common
       condition: service_healthy
     redis:
       condition: service_healthy
+    s3:
+      condition: service_healthy
+    create_s3_buckets:
+      condition: service_completed_successfully
+    mlflow:
+      condition: service_healthy
 
 services:
   postgres:
@@ -81,6 +88,7 @@ services:
     profiles:
       - airflow
       - mlflow
+      - debug
       - all
     ports:
       - "${PG_PORT:-5432}:5432"
@@ -89,20 +97,25 @@ services:
     environment:
       - POSTGRES_HOST=postgres
       - POSTGRES_DB=${PG_DATABASE:-airflow}
-      - POSTGRES_USER=${PG_USER:-airflow}
-      - POSTGRES_PASSWORD=${PG_PASSWORD:-airflow}
+      - POSTGRES_USER=${PG_USER:?PG_USER_required_in_.env}
+      - POSTGRES_PASSWORD=${PG_PASSWORD:?PG_PASSWORD_required_in_.env}
       - POSTGRES_DATABASE=${PG_DATABASE:-airflow}
       - POSTGRES_PORT=${PG_PORT:-5432}
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-p", "5432", "-U", "${PG_USER:-airflow}"]
-      interval: 60s
-      timeout: 20s
-      retries: 3
+      test: ["CMD", "pg_isready", "-p", "5432", "-U", "${PG_USER:?PG_USER_required_in_.env}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   redis:
     image: valkey/valkey:8.1-bookworm
+    profiles:
+      - airflow
+      - debug
+      - all
     expose:
       - 6379
     networks:
@@ -110,9 +123,9 @@ services:
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 10s
-      timeout: 30s
-      retries: 50
-      start_period: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: always
   
   s3:
@@ -122,6 +135,7 @@ services:
     profiles:
       - mlflow
       - airflow
+      - debug
       - all
     ports:
       - "${MINIO_PORT:-9000}:9000"
@@ -130,16 +144,17 @@ services:
       - frontend
       - backend
     environment:
-      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:-minio}
-      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_ACCESS_KEY:-minio123}
+      - MINIO_ROOT_USER=${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY_required_in_.env}
+      - MINIO_ROOT_PASSWORD=${MINIO_SECRET_ACCESS_KEY:?MINIO_SECRET_ACCESS_KEY_required_in_.env}
     volumes:
       - minio_data:/data
     command: server /data --console-address :9001
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
-      interval: 60s
-      timeout: 20s
-      retries: 3
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   create_s3_buckets:
     image: coollabsio/minio:RELEASE.2025-04-22T22-12-26Z
@@ -147,19 +162,24 @@ services:
     profiles:
       - mlflow
       - airflow
+      - debug
       - all
     depends_on:
-      - s3
+      s3:
+        condition: service_healthy
     networks:
       - backend
-    entrypoint: >
-      /bin/sh -c '
-      sleep 5;
-      /usr/bin/mc alias set s3 http://s3:9000 ${MINIO_ACCESS_KEY:-minio} ${MINIO_SECRET_ACCESS_KEY:-minio123};
-      /usr/bin/mc mb s3/${MLFLOW_BUCKET_NAME:-mlflow};
-      /usr/bin/mc mb s3/${DATA_REPO_BUCKET_NAME:-data};
-      exit 0;
-      '
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY_required_in_.env}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_SECRET_ACCESS_KEY:?MINIO_SECRET_ACCESS_KEY_required_in_.env}
+      MLFLOW_BUCKET_NAME: ${MLFLOW_BUCKET_NAME:-mlflow}
+      DATA_REPO_BUCKET_NAME: ${DATA_REPO_BUCKET_NAME:-data}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        /usr/bin/mc alias set s3 http://s3:9000 "$${MINIO_ACCESS_KEY}" "$${MINIO_SECRET_ACCESS_KEY}"
+        /usr/bin/mc mb --ignore-existing "s3/$${MLFLOW_BUCKET_NAME}"
+        /usr/bin/mc mb --ignore-existing "s3/$${DATA_REPO_BUCKET_NAME}"
 
   mlflow:
     restart: always
@@ -168,31 +188,40 @@ services:
     container_name: mlflow
     profiles:
       - mlflow
+      - airflow
+      - debug
       - all
     depends_on:
       postgres:
         condition: service_healthy
+      s3:
+        condition: service_healthy
+      create_s3_buckets:
+        condition: service_completed_successfully
     ports:
       - "${MLFLOW_PORT:-5000}:5000"
     networks:
       - frontend
       - backend
     environment:
-      - MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE=true
-      - AWS_ACCESS_KEY_ID=${MINIO_ACCESS_KEY:-minio}
-      - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-minio123}
+      - MLFLOW_SERVER_ALLOWED_HOSTS=${MLFLOW_SERVER_ALLOWED_HOSTS:-mlflow,mlflow:5000,localhost,localhost:5001,127.0.0.1,127.0.0.1:5001}
+      - AWS_ACCESS_KEY_ID=${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY_required_in_.env}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:?MINIO_SECRET_ACCESS_KEY_required_in_.env}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
+      - AWS_ENDPOINT_URL_S3=http://s3:9000
       - MLFLOW_S3_ENDPOINT_URL=http://s3:9000
     command: >
       mlflow server 
-      --backend-store-uri postgresql://${PG_USER:-airflow}:${PG_PASSWORD:-airflow}@postgres:5432/mlflow_db
+      --backend-store-uri postgresql+psycopg://${PG_USER:?PG_USER_required_in_.env}:${PG_PASSWORD:?PG_PASSWORD_required_in_.env}@postgres:5432/mlflow_db
       --host 0.0.0.0
       --default-artifact-root s3://${MLFLOW_BUCKET_NAME:-mlflow}/
       --workers 1
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://mlflow:5000 || exit 1
-      interval: 60s
-      timeout: 10s
-      retries: 3
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   fastapi:
     restart: always
@@ -204,16 +233,16 @@ services:
     depends_on:
       mlflow:
         condition: service_healthy
-      airflow-apiserver:
-        condition: service_healthy
     ports:
       - "${FASTAPI_PORT:-8800}:8800"
     networks:
       - frontend
       - backend
     environment:
-      - AWS_ACCESS_KEY_ID=${MINIO_ACCESS_KEY:-minio}
-      - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:-minio123}
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - AWS_ACCESS_KEY_ID=${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY_required_in_.env}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_SECRET_ACCESS_KEY:?MINIO_SECRET_ACCESS_KEY_required_in_.env}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-us-east-1}
       - MLFLOW_S3_ENDPOINT_URL=http://s3:9000
       - AWS_ENDPOINT_URL_S3=http://s3:9000
       # Fail fast to the default model if MLflow is unreachable (default is 7 retries, ~4 min)
@@ -284,7 +313,7 @@ services:
       # yamllint disable rule:line-length
       test:
         - "CMD-SHELL"
-        - 'celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}" || celery --app airflow.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"'
+        - 'celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"'
       interval: 60s
       timeout: 10s
       retries: 5
@@ -330,9 +359,17 @@ services:
       - bash
       - -c
       - airflow
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
 
   airflow-init:
     <<: *airflow-common
+    profiles:
+      - airflow
+      - debug
+      - all
     entrypoint: /bin/bash
     # yamllint disable rule:line-length
     command:
@@ -416,8 +453,8 @@ services:
       <<: *airflow-common-env
       _AIRFLOW_DB_MIGRATE: 'true'
       _AIRFLOW_WWW_USER_CREATE: 'true'
-      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
-      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:?AIRFLOW_ADMIN_USERNAME_required_in_.env}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:?AIRFLOW_ADMIN_PASSWORD_required_in_.env}
       _PIP_ADDITIONAL_REQUIREMENTS: ''
     user: "0:0"
 
