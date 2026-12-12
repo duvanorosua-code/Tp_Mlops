@@ -6,7 +6,7 @@ more Inc.*: el clasificador XGBoost desarrollado en Aprendizaje de Máquina se l
 a un entorno productivo contenerizado, con orquestación, ciclo de vida del modelo
 y una API REST.
 
-**Integrantes:** Mariana Marroquín · Duvan Orozco
+**Integrantes:** Angie Mariana Marroquin Diaz · Duvan Steven Orozco Suarez
 
 **Nivel implementado:** contenedores (Apache Airflow, MLflow, PostgreSQL, MinIO y
 FastAPI en Docker). Los cambios desde la primera entrega están en
