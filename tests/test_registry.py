@@ -2,34 +2,9 @@
 
 Uses a temporary local MLflow store; no server or network needed.
 """
-import importlib
-
 import mlflow
 import numpy as np
 import pytest
-
-
-@pytest.fixture
-def local_mlflow(tmp_path, monkeypatch):
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'mlflow.db'}")
-    import src.config as config
-    import src.models.registry as registry
-    import src.pipelines.training_pipeline as pipeline
-
-    importlib.reload(config)
-    importlib.reload(pipeline)
-    importlib.reload(registry)
-    monkeypatch.setattr(pipeline, "MLFLOW_ARTIFACTS", tmp_path / "mlartifacts")
-    mlflow.set_tracking_uri(config.MLFLOW_TRACKING_URI)
-    experiment = mlflow.create_experiment(
-        "test-registry", artifact_location=(tmp_path / "mlartifacts").as_uri()
-    )
-    mlflow.set_experiment(experiment_id=experiment)
-    yield pipeline, registry
-    monkeypatch.undo()
-    importlib.reload(config)
-    importlib.reload(pipeline)
-    importlib.reload(registry)
 
 
 def _log_run(pipeline, model, X, f1):

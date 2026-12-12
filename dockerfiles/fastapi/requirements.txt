@@ -2,7 +2,9 @@ fastapi>=0.116
 uvicorn>=0.27
 mlflow==3.16.1
 boto3>=1.34,<2
-numpy>=1.26,<3
-pandas>=2.1,<3
-scikit-learn>=1.4,<2
-xgboost>=2.0,<4
+# Mismas versiones exactas que la imagen de Airflow (donde se entrena) y que
+# uv.lock: el modelo serializado debe cargarse con las mismas librerías.
+numpy==2.5.5
+pandas==2.3.3
+scikit-learn==1.9.1
+xgboost==3.4.1
