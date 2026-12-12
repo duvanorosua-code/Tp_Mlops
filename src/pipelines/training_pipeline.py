@@ -127,7 +127,8 @@ def run_training_pipeline(
     """
     configure_mlflow()
     run_name = (
-        f"sdss17-xgb-validation-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-"
+        f"sdss17-xgb-{'full' if sample_size is None else 'sample'}-"
+        f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-"
         f"{uuid.uuid4().hex[:8]}"
     )
     LOGGER.info("Starting training pipeline: %s", run_name)
