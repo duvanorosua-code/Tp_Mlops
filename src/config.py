@@ -32,6 +32,27 @@ MODEL_HYPERPARAMETERS: dict[str, Any] = {
     "random_state": RANDOM_STATE,
 }
 
+# Configuraciones pareadas para la comparación académica. Ambos modelos usan
+# los mismos parámetros de evaluación y semilla; n_jobs=1 limita el uso de CPU.
+COMPARISON_SAMPLE_SIZE = 1_000
+BASELINE_HYPERPARAMETERS: dict[str, Any] = {
+    "n_estimators": 100,
+    "learning_rate": 0.1,
+    "max_depth": 3,
+    "min_child_weight": 1,
+    "subsample": 1.0,
+    "colsample_bytree": 1.0,
+    "reg_lambda": 1.0,
+    "tree_method": "hist",
+    "eval_metric": "mlogloss",
+    "n_jobs": 1,
+    "random_state": RANDOM_STATE,
+}
+CHALLENGER_HYPERPARAMETERS: dict[str, Any] = {
+    **MODEL_HYPERPARAMETERS,
+    "n_jobs": 1,
+}
+
 # MLflow: por defecto usa el servidor que define la variable de entorno
 # MLFLOW_TRACKING_URI (en Docker: http://mlflow:5000; desde el host:
 # http://localhost:5001). Sin esa variable, cae al modo local con SQLite.

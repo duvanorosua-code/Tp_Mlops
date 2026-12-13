@@ -63,6 +63,24 @@ def find_version_for_run(client: MlflowClient, name: str, run_id: str):
     return min(matches, key=lambda v: int(v.version)) if matches else None
 
 
+def register_model_version(
+    model_uri: str,
+    run_id: str,
+    name: str = REGISTERED_MODEL_NAME,
+    tags: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Register/reuse one model version without reading or changing aliases."""
+    client = _client()
+    version = find_version_for_run(client, name, run_id)
+    if version is None:
+        version = mlflow.register_model(model_uri, name)
+    version_number = str(version.version)
+    for key, value in {"run_id": run_id, **(tags or {})}.items():
+        client.set_model_version_tag(name, version_number, key, str(value))
+    return {"name": name, "version": int(version_number), "run_id": run_id,
+            "tags": {"run_id": run_id, **(tags or {})}}
+
+
 def _drop_stale_challenger(client: MlflowClient, name: str, version: str) -> None:
     """A version promoted to champion must not keep the challenger alias."""
     try:

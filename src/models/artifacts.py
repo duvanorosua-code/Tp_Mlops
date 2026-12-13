@@ -9,14 +9,20 @@ from sklearn.pipeline import Pipeline
 from src.config import CLASS_MAPPING, FEATURES, MODEL_HYPERPARAMETERS, RAW_FEATURES, TRANSFORMATIONS
 
 
-def build_artifact_bundle(model: Pipeline, metadata: dict[str, Any]) -> dict[str, Any]:
+def build_artifact_bundle(
+    model: Pipeline,
+    metadata: dict[str, Any],
+    hyperparameters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Bundle estimator, schema, class map, hyperparameters, and transform contract."""
     return {
         "model": model,
         "features": list(FEATURES),
         "raw_features": list(RAW_FEATURES),
         "class_mapping": dict(CLASS_MAPPING),
-        "hyperparameters": dict(MODEL_HYPERPARAMETERS),
+        "hyperparameters": dict(
+            MODEL_HYPERPARAMETERS if hyperparameters is None else hyperparameters
+        ),
         "transformations": TRANSFORMATIONS,
         "metadata": metadata,
     }

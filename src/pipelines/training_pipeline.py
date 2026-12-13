@@ -2,6 +2,7 @@
 import json
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,13 +14,16 @@ from mlflow.models import infer_signature
 from mlflow.tracking import MlflowClient
 
 from src.config import (
-    CLASS_MAPPING, FEATURES, LOCAL_ARTIFACTS_DIR, MLFLOW_ARTIFACTS, MLFLOW_EXPERIMENT_NAME,
-    MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS, PROJECT_ROOT, RANDOM_STATE,
-    TEST_SIZE, TRANSFORMATIONS, VALIDATION_SAMPLE_SIZE,
+    BASELINE_HYPERPARAMETERS, CHALLENGER_HYPERPARAMETERS, CLASS_MAPPING,
+    COMPARISON_SAMPLE_SIZE, FEATURES, LOCAL_ARTIFACTS_DIR, MLFLOW_ARTIFACTS,
+    MLFLOW_EXPERIMENT_NAME, MLFLOW_TRACKING_URI, MODEL_HYPERPARAMETERS,
+    PROJECT_ROOT, RANDOM_STATE, TEST_SIZE, TRANSFORMATIONS, VALIDATION_SAMPLE_SIZE,
 )
 from src.data.data_loader import load_data
 from src.evaluation.evaluate import evaluate_model
-from src.features.preprocessing import clean_data, prepare_sample
+from src.features.preprocessing import (
+    DataSplit, clean_data, fingerprint_data_split, prepare_sample,
+)
 from src.models.artifacts import build_artifact_bundle, save_artifacts
 from src.models.train import train_model
 
@@ -59,9 +63,13 @@ def _log_active_run(
     model_path: Path,
     metadata_path: Path,
     results_path: Path,
+    hyperparameters: Mapping[str, Any],
+    model_role: str | None = None,
+    comparison_id: str | None = None,
+    split_fingerprint: str | None = None,
 ) -> None:
     """Log run parameters, scores, confusion matrix, and persisted bundle."""
-    params = {key: str(value) for key, value in MODEL_HYPERPARAMETERS.items()}
+    params = {key: str(value) for key, value in hyperparameters.items()}
     params.update({
         "sample_size": str(metadata["sample_size"]),
         "train_size": str(metadata["train_size"]),
@@ -69,12 +77,21 @@ def _log_active_run(
         "features": json.dumps(FEATURES, ensure_ascii=False),
         "class_mapping": json.dumps(CLASS_MAPPING, ensure_ascii=False, sort_keys=True),
     })
+    if model_role:
+        params["model_role"] = model_role
+    if comparison_id:
+        params["comparison_id"] = comparison_id
+    if split_fingerprint:
+        params["data_split_fingerprint"] = split_fingerprint
     mlflow.log_params(params)
     mlflow.set_tags({
         "model": "XGBClassifier",
         "dataset": metadata["dataset_id"],
         "execution_type": metadata["execution_type"],
         "validation_only": str(metadata["execution_type"] != "full_training").lower(),
+        **({"model_role": model_role} if model_role else {}),
+        **({"comparison_id": comparison_id} if comparison_id else {}),
+        **({"data_split_fingerprint": split_fingerprint} if split_fingerprint else {}),
     })
     mlflow.log_metrics({"accuracy": results["accuracy"], "f1_macro": results["f1_macro"]})
     mlflow.log_dict({
@@ -118,16 +135,35 @@ def run_training_pipeline(
     sample_size: int | None = VALIDATION_SAMPLE_SIZE,
     cleaned_data: pd.DataFrame | None = None,
     tags: dict[str, str] | None = None,
+    hyperparameters: Mapping[str, Any] | None = None,
+    model_role: str | None = None,
+    comparison_id: str | None = None,
+    data_split: DataSplit | None = None,
 ) -> dict[str, Any]:
     """Train, evaluate and log one run; every invocation creates a fresh MLflow run.
 
     If ``cleaned_data`` is given (e.g. read from the data lake by the Airflow
-    DAG), loading and cleaning are skipped. ``tags`` are added to the run.
+    DAG), loading and cleaning are skipped. ``data_split`` allows paired runs
+    to reuse exactly the same prepared train/test partitions. ``tags`` are
+    added to the run.
     ``sample_size=None`` trains on the full cleaned dataset (final model).
     """
+    if model_role not in (None, "baseline", "challenger"):
+        raise ValueError("model_role must be 'baseline', 'challenger', or None")
+    if (model_role is None) != (comparison_id is None):
+        raise ValueError("model_role and comparison_id must be provided together")
+
+    effective_hyperparameters = dict(MODEL_HYPERPARAMETERS)
+    if hyperparameters is not None:
+        effective_hyperparameters.update(hyperparameters)
+    effective_sample_size = (
+        data_split.sample_size if data_split is not None else sample_size
+    )
+
     configure_mlflow()
     run_name = (
-        f"sdss17-xgb-{'full' if sample_size is None else 'sample'}-"
+        f"sdss17-xgb-{model_role + '-' if model_role else ''}"
+        f"{'full' if effective_sample_size is None else 'sample'}-"
         f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-"
         f"{uuid.uuid4().hex[:8]}"
     )
@@ -137,17 +173,24 @@ def run_training_pipeline(
         run_id = active_run.info.run_id
         if cleaned_data is None:
             cleaned_data = clean_data(load_data())
-        split = prepare_sample(cleaned_data, sample_size=sample_size)
+        if data_split is None:
+            split = prepare_sample(cleaned_data, sample_size=effective_sample_size)
+        else:
+            split = data_split
+        split_fingerprint = fingerprint_data_split(split)
 
-        LOGGER.info("Training XGBoost on %d rows with original selected parameters", len(split.X_train))
-        model = train_model(split.X_train, split.y_train)
+        LOGGER.info("Training XGBoost role=%s on %d rows", model_role or "default", len(split.X_train))
+        model = train_model(
+            split.X_train, split.y_train, hyperparameters=effective_hyperparameters
+        )
         results = evaluate_model(model, split.X_test, split.y_test)
 
         metadata = {
             "run_id": run_id,
             "run_name": run_name,
             "execution_type": (
-                "full_training" if sample_size is None else "technical_validation_sample"
+                "full_training"
+                if effective_sample_size is None else "technical_validation_sample"
             ),
             "dataset_id": "fedesoriano/stellar-classification-dataset-sdss17",
             "sample_size": split.sample_size,
@@ -158,13 +201,19 @@ def run_training_pipeline(
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "features": list(FEATURES),
             "class_mapping": dict(CLASS_MAPPING),
-            "hyperparameters": dict(MODEL_HYPERPARAMETERS),
+            "hyperparameters": effective_hyperparameters,
+            "effective_hyperparameters": effective_hyperparameters,
+            "model_role": model_role,
+            "comparison_id": comparison_id,
+            "data_split_fingerprint": split_fingerprint,
             "transformations": TRANSFORMATIONS,
             "metrics_note": (
                 "Holdout evaluation on a stratified 20% split of the data used in this run."
             ),
         }
-        bundle = build_artifact_bundle(model, metadata)
+        bundle = build_artifact_bundle(
+            model, metadata, hyperparameters=effective_hyperparameters
+        )
         models_dir = LOCAL_ARTIFACTS_DIR / "models"
         outputs_dir = LOCAL_ARTIFACTS_DIR / "outputs"
         model_path = models_dir / f"xgboost_{run_id}.joblib"
@@ -177,9 +226,22 @@ def run_training_pipeline(
                        ensure_ascii=False, allow_nan=False) + "\n",
             encoding="utf-8",
         )
-        _log_active_run(results, metadata, model_path, metadata_path, results_path)
+        _log_active_run(
+            results, metadata, model_path, metadata_path, results_path,
+            hyperparameters=effective_hyperparameters,
+            model_role=model_role,
+            comparison_id=comparison_id,
+            split_fingerprint=split_fingerprint,
+        )
         if tags:
-            mlflow.set_tags(tags)
+            reserved_tags = {
+                key: value for key, value in {
+                    "model_role": model_role,
+                    "comparison_id": comparison_id,
+                    "data_split_fingerprint": split_fingerprint,
+                }.items() if value is not None
+            }
+            mlflow.set_tags({**tags, **reserved_tags})
         model_info = log_mlflow_model(model, split.X_test)
         LOGGER.info("Saved model and evaluation artifacts for run %s", run_id)
 
@@ -193,9 +255,46 @@ def run_training_pipeline(
         "model_uri": model_info.model_uri,
         "sample_size": split.sample_size,
         "tracking_uri": MLFLOW_TRACKING_URI,
+        "model_role": model_role,
+        "comparison_id": comparison_id,
+        "data_split_fingerprint": split_fingerprint,
+        "hyperparameters": effective_hyperparameters,
     }
     LOGGER.info("Pipeline completed successfully; MLflow run_id=%s", run_id)
     return final
+
+
+def run_training_comparison(
+    cleaned_data: pd.DataFrame,
+    data_split: DataSplit,
+    comparison_id: str,
+    tags: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Train baseline and challenger sequentially against one shared split."""
+    if data_split.sample_size != COMPARISON_SAMPLE_SIZE:
+        raise ValueError(
+            f"Comparison requires exactly {COMPARISON_SAMPLE_SIZE} rows; "
+            f"got {data_split.sample_size}"
+        )
+    common_tags = {**(tags or {}), "comparison_id": comparison_id}
+    runs = []
+    for role, parameters in (
+        ("baseline", BASELINE_HYPERPARAMETERS),
+        ("challenger", CHALLENGER_HYPERPARAMETERS),
+    ):
+        runs.append(run_training_pipeline(
+            sample_size=COMPARISON_SAMPLE_SIZE,
+            cleaned_data=cleaned_data,
+            data_split=data_split,
+            hyperparameters=parameters,
+            model_role=role,
+            comparison_id=comparison_id,
+            tags=common_tags,
+        ))
+    fingerprints = {run["data_split_fingerprint"] for run in runs}
+    if len(fingerprints) != 1:
+        raise RuntimeError("Paired training runs used different data split fingerprints")
+    return runs
 
 
 def get_mlflow_client() -> MlflowClient:

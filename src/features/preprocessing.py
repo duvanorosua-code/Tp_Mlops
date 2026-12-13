@@ -1,4 +1,5 @@
 """Original data cleaning, feature engineering, sampling, and sklearn transformer."""
+import hashlib
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,22 @@ class DataSplit:
     y_test: pd.Series
     class_mapping: dict[str, int]
     sample_size: int
+
+
+def fingerprint_data_split(split: DataSplit) -> str:
+    """Hash ordered train/test features, labels, columns and source row indices."""
+    digest = hashlib.sha256()
+    digest.update(str(split.sample_size).encode("ascii"))
+    digest.update(repr(sorted(split.class_mapping.items())).encode("utf-8"))
+    for partition_name, features, labels in (
+        ("train", split.X_train, split.y_train),
+        ("test", split.X_test, split.y_test),
+    ):
+        digest.update(partition_name.encode("utf-8"))
+        digest.update("\0".join(map(str, features.columns)).encode("utf-8"))
+        digest.update(pd.util.hash_pandas_object(features, index=True).values.tobytes())
+        digest.update(pd.util.hash_pandas_object(labels, index=True).values.tobytes())
+    return digest.hexdigest()
 
 
 def clean_data(data: pd.DataFrame) -> pd.DataFrame:
