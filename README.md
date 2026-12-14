@@ -365,4 +365,3 @@ Flujos:
 - Chen y Guestrin (2016), *XGBoost: A Scalable Tree Boosting System*, KDD.
 - [`MLflow`](https://mlflow.org/docs/latest/), [Apache `Airflow`](https://airflow.apache.org/docs/) y [`FastAPI`](https://fastapi.tiangolo.com/).
 
-Proyecto académico. No compartas ni versionés credenciales locales.
